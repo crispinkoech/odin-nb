@@ -27,7 +27,7 @@ run_kqueue_reactor :: proc(r: ^Reactor_KQueue) {
     }
 
     if len(r.handles) == 0 {
-        fmt.eprintfln("Exiting; no more handles to execute")
+        fmt.eprintln("Exiting; no more handles to execute")
         return
     }
 
