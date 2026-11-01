@@ -24,64 +24,63 @@ listen_nb :: proc(r: ^Reactor, endpoint: net.Endpoint) -> (^Server, bool) {
         socket = socket,
     }
 
-    r.handles[socket_fd] = server
     update_changelist(r, server)
     fmt.printfln("Server now listening on {}", net.to_string(endpoint))
 
     return server, false
 }
 
-accept_nb :: proc(r: ^Reactor, serverptr: rawptr, events: EventsBitSet) {
-    if .Readable in events {
-        s := (^Server)(serverptr)^
+accept_nb :: proc(serverptr: rawptr, events: EventsBitSet) -> ^Handle {
+    if .Readable not_in events do return nil
 
-        if s.client_count >= MAX_CONNECTIONS do return
+    s := (^Server)(serverptr)^
 
-        socket, socket_endpoint, socket_err := net.accept_tcp(s.socket)
-        #partial switch socket_err {
-        case nil:
-                if e := net.set_blocking(socket, false); e != nil {
-                    fmt.eprintfln("Unable to set tcp client to non-blocking: {}", e)
-                    return
-                }
+    if s.client_count >= MAX_CONNECTIONS do return nil
 
-                socket_fd := uintptr(socket)
-                client := new(Client)
-                client^ = Client {
-                    fd = socket_fd,
-                    callback = handle_client_nb,
-                    endpoint = socket_endpoint,
-                    interests = { .Read },
-                    socket = socket,
-                }
-
-                r.handles[socket_fd] = client
-                update_changelist(r, client)
-                s.client_count += 1
-
-                fmt.printfln(
-                    "Accepting connection from {}",
-                    net.endpoint_to_string(socket_endpoint),
-                )
-            case .Interrupted, .Would_Block:
-                return
-            case:
-                fmt.eprintfln("Unable to accept tcp client: {}", socket_err)
-                return
+    socket, socket_endpoint, socket_err := net.accept_tcp(s.socket)
+    #partial switch socket_err {
+    case nil:
+        if e := net.set_blocking(socket, false); e != nil {
+            fmt.eprintfln("Unable to set tcp client to non-blocking: {}", e)
+            return nil
         }
+
+        socket_fd := uintptr(socket)
+        client := new(Client)
+        client^ = Client {
+            fd = socket_fd,
+            callback = handle_client_nb,
+            endpoint = socket_endpoint,
+            interests = { .Read },
+            socket = socket,
+        }
+
+        s.client_count += 1
+
+        fmt.printfln(
+            "Accepting connection from {}",
+            net.endpoint_to_string(socket_endpoint),
+        )
+
+        return (^Handle)(client)
+    case .Interrupted, .Would_Block:
+        return nil
+    case:
+        fmt.eprintfln("Unable to accept tcp client: {}", socket_err)
+        return nil
     }
 }
 
-handle_client_nb :: proc(r: ^Reactor, clientptr: rawptr, events: EventsBitSet) {
+handle_client_nb :: proc(clientptr: rawptr, events: EventsBitSet) -> ^Handle {
     client := (^Client)(clientptr)
 
-    if .Readable in events do receive_nb(r, client)
-    if .Writable in events do send_nb(r, client)
+    if .Readable in events do receive_nb(client)
+    if .Writable in events do send_nb(client)
 
-    update_changelist(r, client)
+    return (^Handle)(client)
 }
 
-receive_nb :: proc(r: ^Reactor, client: ^Client) {
+receive_nb :: proc(client: ^Client) -> (h: ^Handle = nil) {
     input: [4096]byte
 
     max_read_size := min(MAX_BUFFERED_INPUT - len(client.buffer), len(input))
@@ -98,18 +97,17 @@ receive_nb :: proc(r: ^Reactor, client: ^Client) {
         }
         else {
             client.interests -= { .Read }
-            return
         }
+        return
     case .Interrupted, .Would_Block:
         return
     case:
         fmt.eprintfln("Should close connection because of an error? Err: ", read_err)
         return
     }
-
 }
 
-send_nb :: proc(r: ^Reactor, client: ^Client) {
+send_nb :: proc(client: ^Client) -> (h: ^Handle = nil) {
     write_count, write_err := net.send_tcp(client.socket, client.buffer[client.send_offset:])
 
     client.send_offset += write_count
