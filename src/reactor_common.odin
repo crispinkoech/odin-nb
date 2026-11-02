@@ -14,7 +14,6 @@ init_reactor :: proc() -> Reactor {
     }
 }
 
-
 destroy_reactor :: proc(reactor: ^Reactor) {
     #partial switch &r in reactor {
     case Reactor_KQueue:
@@ -23,7 +22,6 @@ destroy_reactor :: proc(reactor: ^Reactor) {
         destroy_poll_reactor(&r)
     }
 }
-
 
 run_reactor :: proc(reactor: ^Reactor) {
     #partial switch &r in reactor {
@@ -50,7 +48,7 @@ Reactor :: union {
 
 Handle :: struct {
     fd:        uintptr,
-    callback:  proc(_: rawptr, _: EventsBitSet) -> ^Handle,
+    callback:  proc(_: ^Handle, _: ^Reactor, _: EventsBitSet),
     interests: InterestsBitSet,
 }
 

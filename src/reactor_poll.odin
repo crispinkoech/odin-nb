@@ -45,9 +45,7 @@ run_poll_reactor :: proc(r: ^Reactor_Poll) {
             if .IN in pfd.revents do event += { .Readable }
             if .OUT in pfd.revents do event += { .Writable }
     
-            new_handle := handle->callback(event)
-            // (Maybe) watch a new handle
-            if new_handle != nil do update_poll_handles(r, new_handle)
+            handle->callback((^Reactor)(r), event)
         }
 
         clear(&pollfds)

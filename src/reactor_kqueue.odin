@@ -66,9 +66,7 @@ handle_kqueue_events :: proc(r: ^Reactor_KQueue) {
         #partial switch e.filter {
         case .Read, .Write:
             event := EventsBitSet { .Readable if e.filter == .Read else .Writable }
-            new_handle := handle->callback(event)
-            // (Maybe) watch a new handle
-            if new_handle != nil do update_kqueue_changelist(r, new_handle)
+            handle->callback((^Reactor)(r), event)
         case:
             fmt.eprintfln("Received unexpected event on fd {}: {}", e.ident, e.filter)
         }

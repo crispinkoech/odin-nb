@@ -3,7 +3,7 @@ package odin_nb
 import "core:fmt"
 import "core:net"
 
-listen_nb :: proc(r: ^Reactor, endpoint: net.Endpoint) -> (^Server, bool) {
+listen_nb :: proc(reactor: ^Reactor, endpoint: net.Endpoint) -> (^Server, bool) {
     socket, socket_err := net.listen_tcp(endpoint)
     if socket_err != nil {
         fmt.eprintfln("Unable to listen on {}", net.to_string(endpoint))
@@ -24,25 +24,23 @@ listen_nb :: proc(r: ^Reactor, endpoint: net.Endpoint) -> (^Server, bool) {
         socket = socket,
     }
 
-    update_changelist(r, server)
+    update_changelist(reactor, server)
     fmt.printfln("Server now listening on {}", net.to_string(endpoint))
 
     return server, false
 }
 
-accept_nb :: proc(serverptr: rawptr, events: EventsBitSet) -> ^Handle {
-    if .Readable not_in events do return nil
+accept_nb :: proc(server: ^Server, reactor: ^Reactor, events: EventsBitSet) {
+    if .Readable not_in events do return
 
-    s := (^Server)(serverptr)^
+    if server.client_count >= MAX_CONNECTIONS do return
 
-    if s.client_count >= MAX_CONNECTIONS do return nil
-
-    socket, socket_endpoint, socket_err := net.accept_tcp(s.socket)
+    socket, socket_endpoint, socket_err := net.accept_tcp(server.socket)
     #partial switch socket_err {
     case nil:
         if e := net.set_blocking(socket, false); e != nil {
             fmt.eprintfln("Unable to set tcp client to non-blocking: {}", e)
-            return nil
+            return
         }
 
         socket_fd := uintptr(socket)
@@ -55,32 +53,29 @@ accept_nb :: proc(serverptr: rawptr, events: EventsBitSet) -> ^Handle {
             socket = socket,
         }
 
-        s.client_count += 1
+        server.client_count += 1
 
         fmt.printfln(
             "Accepting connection from {}",
             net.endpoint_to_string(socket_endpoint),
         )
 
-        return (^Handle)(client)
+        update_changelist(reactor, client)
     case .Interrupted, .Would_Block:
-        return nil
+        return
     case:
         fmt.eprintfln("Unable to accept tcp client: {}", socket_err)
-        return nil
+        return
     }
 }
 
-handle_client_nb :: proc(clientptr: rawptr, events: EventsBitSet) -> ^Handle {
-    client := (^Client)(clientptr)
-
+handle_client_nb :: proc(client: ^Client, reactor: ^Reactor, events: EventsBitSet) {
     if .Readable in events do receive_nb(client)
     if .Writable in events do send_nb(client)
-
-    return (^Handle)(client)
+    update_changelist(reactor, client)
 }
 
-receive_nb :: proc(client: ^Client) -> (h: ^Handle = nil) {
+receive_nb :: proc(client: ^Client) {
     input: [4096]byte
 
     max_read_size := min(MAX_BUFFERED_INPUT - len(client.buffer), len(input))
@@ -107,7 +102,7 @@ receive_nb :: proc(client: ^Client) -> (h: ^Handle = nil) {
     }
 }
 
-send_nb :: proc(client: ^Client) -> (h: ^Handle = nil) {
+send_nb :: proc(client: ^Client) {
     write_count, write_err := net.send_tcp(client.socket, client.buffer[client.send_offset:])
 
     client.send_offset += write_count
