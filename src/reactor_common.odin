@@ -1,49 +1,54 @@
 package odin_nb
 
 init_reactor :: proc() -> Reactor {
+    r := Reactor {}
     when (
         ODIN_OS == .Darwin ||
         ODIN_OS == .FreeBSD ||
         ODIN_OS == .NetBSD ||
         ODIN_OS == .OpenBSD
     ) {
-        return init_kqueue_reactor() 
+        r.backend = init_kqueue_reactor() 
     } else {
         // TODO: When would we want to default to posix poll?
-        return init_poll_reactor()
+        r.backend = init_poll_reactor()
     }
+    return r
 }
 
-destroy_reactor :: proc(reactor: ^Reactor) {
-    #partial switch &r in reactor {
+destroy_reactor :: proc(r: ^Reactor) {
+    delete(r.handles)
+    #partial switch &b in r.backend {
     case Reactor_KQueue:
-        destroy_kqueue_reactor(&r)
+        destroy_kqueue_reactor(&b)
     case Reactor_Poll:
-        destroy_poll_reactor(&r)
+        destroy_poll_reactor(&b)
     }
 }
 
-run_reactor :: proc(reactor: ^Reactor) {
-    #partial switch &r in reactor {
+run_reactor :: proc(r: ^Reactor) {
+    #partial switch &b in r.backend {
     case Reactor_KQueue:
-        run_kqueue_reactor(&r)
+        run_kqueue_reactor(r, &b)
     case Reactor_Poll:
-        run_poll_reactor(&r)
+        run_poll_reactor(r, &b)
     }
 }
 
-update_changelist :: proc(reactor: ^Reactor, h: ^Handle) {
-    #partial switch &r in reactor {
+update_changelist :: proc(r: ^Reactor, h: ^Handle) {
+    r.handles[h.fd] = h
+    #partial switch &b in r.backend {
     case Reactor_KQueue:
-        update_kqueue_changelist(&r, h)
-    case Reactor_Poll:
-        update_poll_handles(&r, h)
+        update_kqueue_changelist(r, &b, h)
     }
 }
 
-Reactor :: union {
-    Reactor_KQueue,
-    Reactor_Poll,
+Reactor :: struct{
+    handles: map[uintptr]^Handle,
+    backend: union {
+        Reactor_KQueue,
+        Reactor_Poll,
+    }
 }
 
 Handle :: struct {

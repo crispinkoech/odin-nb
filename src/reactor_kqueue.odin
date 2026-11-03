@@ -15,11 +15,10 @@ init_kqueue_reactor :: proc() -> Reactor_KQueue {
 destroy_kqueue_reactor:: proc(r: ^Reactor_KQueue) {
     delete(r.changelist)
     delete(r.eventlist)
-    delete(r.handles)
 }
 
 
-run_kqueue_reactor :: proc(r: ^Reactor_KQueue) {
+run_kqueue_reactor :: proc(r: ^Reactor, b: ^Reactor_KQueue) {
     kq, err := kqueue.kqueue()
     if err != nil {
         fmt.eprintfln("Encountered an error when setting up a queue: {}", err)
@@ -32,7 +31,7 @@ run_kqueue_reactor :: proc(r: ^Reactor_KQueue) {
     }
 
     for {
-        n_events, err := kqueue.kevent(kq, r.changelist[:], r.eventlist[:], nil)
+        n_events, err := kqueue.kevent(kq, b.changelist[:], b.eventlist[:], nil)
         #partial switch err {
         case nil:
             break
@@ -44,17 +43,17 @@ run_kqueue_reactor :: proc(r: ^Reactor_KQueue) {
             return
         }
 
-        clear(&r.changelist)
+        clear(&b.changelist)
         if n_events > 0 {
-            handle_kqueue_events(r)
+            handle_kqueue_events(r, b)
         }
     }
 }
 
 
-handle_kqueue_events :: proc(r: ^Reactor_KQueue) {
-    for e in r.eventlist {
-        handle := r.handles[uintptr(e.ident)]
+handle_kqueue_events :: proc(r: ^Reactor, b: ^Reactor_KQueue) {
+    for e in b.eventlist {
+        h := r.handles[uintptr(e.ident)]
 
         if .Error in e.flags {
             if .Receipt not_in e.flags {
@@ -66,30 +65,28 @@ handle_kqueue_events :: proc(r: ^Reactor_KQueue) {
         #partial switch e.filter {
         case .Read, .Write:
             event := EventsBitSet { .Readable if e.filter == .Read else .Writable }
-            handle->callback((^Reactor)(r), event)
+            h->callback(r, event)
         case:
             fmt.eprintfln("Received unexpected event on fd {}: {}", e.ident, e.filter)
         }
     }
 }
 
-update_kqueue_changelist :: proc(r: ^Reactor_KQueue, handle: ^Handle) {
-    r.handles[handle.fd] = handle
-    append(&r.changelist, kqueue.KEvent {
+update_kqueue_changelist :: proc(r: ^Reactor, b: ^Reactor_KQueue, h: ^Handle) {
+    append(&b.changelist, kqueue.KEvent {
         filter = .Read,
-        ident = handle.fd,
-        flags = { .Add, .Enable } if .Read in handle.interests else { .Delete, .Receipt },
+        ident = h.fd,
+        flags = { .Add, .Enable } if .Read in h.interests else { .Delete, .Receipt },
     })
 
-    append(&r.changelist, kqueue.KEvent {
+    append(&b.changelist, kqueue.KEvent {
         filter = .Write,
-        ident = handle.fd,
-        flags = { .Add, .Enable } if .Write in handle.interests else { .Delete, .Receipt },
+        ident = h.fd,
+        flags = { .Add, .Enable } if .Write in h.interests else { .Delete, .Receipt },
     })
 }
 
 Reactor_KQueue :: struct {
-    handles:    map[uintptr]^Handle,
     changelist: [dynamic]kqueue.KEvent,
     eventlist:  [dynamic]kqueue.KEvent,
 }

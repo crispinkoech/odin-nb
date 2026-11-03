@@ -8,54 +8,47 @@ init_poll_reactor :: proc() -> Reactor_Poll {
 }
 
 destroy_poll_reactor :: proc(r: ^Reactor_Poll) {
-    delete(r.handles)
+    delete(r.poll_fds)
 }
 
-run_poll_reactor :: proc(r: ^Reactor_Poll) {
+run_poll_reactor :: proc(r: ^Reactor, b: ^Reactor_Poll) {
     if len(r.handles) == 0 {
         fmt.eprintln("Exiting; no more handles to execute")
         return
     }
 
-    pollfds: [dynamic]posix.pollfd
-    defer delete(pollfds)
-
     for {
         for fd, handle in r.handles {
-            pfd := posix.pollfd{ fd = fd }
-            if .Read in handle.interests do pfd.events += { .IN }
-            if .Write in handle.interests do pfd.events += { .OUT }
-            append(&pollfds, pfd)
+            p_fd := posix.pollfd{ fd = posix.FD(fd) }
+            if .Read in handle.interests do p_fd.events += { .IN }
+            if .Write in handle.interests do p_fd.events += { .OUT }
+            append(&b.poll_fds, p_fd)
         }
 
-        n_events := posix.poll(raw_data(pollfds), u32(len(pollfds)), -1)
+        n_events := posix.poll(raw_data(b.poll_fds), u32(len(b.poll_fds)), -1)
         
         if n_events <= 0 do continue
 
-        for pfd in pollfds {
-            handle := r.handles[pfd.fd]
+        for p_fd in b.poll_fds {
+            handle := r.handles[uintptr(p_fd.fd)]
             event := EventsBitSet {}
 
-            if (pfd.revents & { .HUP, .ERR, .NVAL }) != {} {
+            if (p_fd.revents & { .HUP, .ERR, .NVAL }) != {} {
                 // TODO: File descriptor has possibly closed ???
                 // We need to somehow handle this.
                 continue
             }
 
-            if .IN in pfd.revents do event += { .Readable }
-            if .OUT in pfd.revents do event += { .Writable }
+            if .IN in p_fd.revents do event += { .Readable }
+            if .OUT in p_fd.revents do event += { .Writable }
     
-            handle->callback((^Reactor)(r), event)
+            handle->callback(r, event)
         }
 
-        clear(&pollfds)
+        clear(&b.poll_fds)
     }
 }
 
-update_poll_handles :: proc(r: ^Reactor_Poll, handle: ^Handle) {
-    r.handles[posix.FD(handle.fd)] = handle
-}
-
 Reactor_Poll :: struct {
-    handles: map[posix.FD]^Handle,
+    poll_fds: [dynamic]posix.pollfd
 }
